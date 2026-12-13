@@ -4,6 +4,7 @@ with sync_playwright() as p:
     browser=p.chromium.launch(executable_path='/usr/bin/chromium',args=['--no-sandbox'])
     page=browser.new_page(viewport={'width':390,'height':844})
     errors=[]
+    page.set_default_timeout(5000)
     page.on('pageerror',lambda e:errors.append(str(e)))
     page.goto('http://127.0.0.1:8765/')
     page.evaluate('''() => {
@@ -16,7 +17,7 @@ with sync_playwright() as p:
           if(msg.action==='budget_create')data.budgets.push({id:'b',name:'Ноябрь 2026',month:msg.payload.month,expenses:[]});
           if(msg.action==='budget_expense_transferred')data.budgets[0].expenses.find(e=>e.id===msg.payload.expense_id).transferred=msg.payload.transferred;
           if(msg.action==='budget_expense_save')data.budgets[0].expenses.push({...msg.payload,id:'e'});
-          if(msg.action==='budget_clone'){const source=data.budgets.find(b=>b.id===msg.payload.budget_id);data.budgets.push({...structuredClone(source),id:'clone',month:msg.payload.month,name:'Декабрь 2026',expenses:source.expenses.map(e=>({...e,id:'copy'+e.id,month:msg.payload.month}))})}if(msg.action==='budget_delete')data.budgets=data.budgets.filter(b=>b.id!==msg.payload.budget_id);if(msg.action==='budget_part_save'){const expense=data.budgets[0].expenses.find(e=>e.id===msg.payload.expense_id);expense.children??=[];if(msg.payload.part_id)Object.assign(expense.children.find(p=>p.id===msg.payload.part_id),msg.payload);else expense.children.push({...msg.payload,id:'part'})}if(msg.action==='budget_part_delete')data.budgets[0].expenses[0].children=[];if(msg.action==='budget_expense_delete')data.budgets[0].expenses=[];
+          if(msg.action==='budget_clone'){const source=data.budgets.find(b=>b.id===msg.payload.budget_id);data.budgets.push({...structuredClone(source),id:'clone'+msg.payload.month,month:msg.payload.month,name:msg.payload.month==='2027-01'?'Январь 2027':'Декабрь 2026',expenses:source.expenses.map(e=>({...e,id:'copy'+e.id,month:msg.payload.month}))})}if(msg.action==='budget_delete')data.budgets=data.budgets.filter(b=>b.id!==msg.payload.budget_id);if(msg.action==='budget_part_save'){const expense=data.budgets[0].expenses.find(e=>e.id===msg.payload.expense_id);expense.children??=[];if(msg.payload.part_id)Object.assign(expense.children.find(p=>p.id===msg.payload.part_id),msg.payload);else expense.children.push({...msg.payload,id:'part'})}if(msg.action==='budget_part_delete')data.budgets[0].expenses[0].children=[];if(msg.action==='budget_expense_delete')data.budgets[0].expenses=[];
           cb(structuredClone(data));
         }return structuredClone(data);
       }};document.body.append(panel);
@@ -113,6 +114,25 @@ with sync_playwright() as p:
     expect(panel.locator('.summary .metric').last).to_contain_text('180')
     page.go_back()
     expect(panel.locator('.budget-periods')).to_be_visible()
+    cdp=page.context.new_cdp_session(page)
+    for width in (390, 1200):
+        cdp.send('Emulation.setTouchEmulationEnabled',{'enabled':width==390})
+        page.set_viewport_size({'width':width,'height':844})
+        panel.get_by_role('button', name='Клонировать траты').click()
+        confirm=panel.get_by_role('dialog',name='Вы хотите клонировать траты?')
+        expect(confirm).to_be_visible()
+        box=confirm.bounding_box()
+        assert abs(box['y']+box['height']/(1 if width==390 else 2)-(844 if width==390 else 422))<3,box
+        confirm.get_by_role('button',name='Нет',exact=True).click()
+        expect(panel.locator('.toolbar h1')).to_have_text('Ноябрь 2026')
+    panel.get_by_role('button',name='Клонировать траты').click()
+    panel.get_by_role('button',name='Да',exact=True).click()
+    picker=panel.get_by_role('dialog',name='Выберите месяц')
+    picker.get_by_label('Месяц и год').fill('2026-11')
+    expect(picker.get_by_role('button',name='Клонировать')).to_be_disabled()
+    picker.get_by_label('Месяц и год').fill('2027-01')
+    picker.get_by_role('button',name='Клонировать').click()
+    expect(panel.locator('.toolbar h1')).to_have_text('Январь 2027')
     page.go_back()
     expect(panel.get_by_role('button',name='Создать бюджет',exact=True)).to_be_visible()
     card=panel.get_by_role('button',name='Ноябрь 2026',exact=True)

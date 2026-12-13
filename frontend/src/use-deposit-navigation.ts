@@ -14,10 +14,12 @@ export function useDepositNavigation(blocked:boolean,key='haFinanceDeposit'){
   window.addEventListener('popstate',pop);
   return ()=>window.removeEventListener('popstate',pop);
  },[key]);
- function navigate(id:string|undefined){
+ function navigate(id:string|undefined,replace=false){
   if(id===selected)return;
   if(id){
-   window.history.pushState({...window.history.state,[key]:{id,path:location.pathname}},'');
+   const state={...window.history.state,[key]:{id,path:location.pathname}};
+   if(replace)window.history.replaceState(state,'');
+   else window.history.pushState(state,'');
    setSelected(id);
   }else if(currentDeposit(key)){
    window.history.back();
