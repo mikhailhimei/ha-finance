@@ -13,19 +13,18 @@ type Payment={id:string;name:string;date:string;amount:number};
 export function Budgets({data,hass,selectTab,openSidebar,loading=false}:{loading?:boolean;data:Data;hass?:Hass;selectTab:(tab:number)=>void;openSidebar:()=>void}){
  const [dialog,setDialog]=useState<'budget'|'expense'|'clone'>(),[schedule,setSchedule]=useState<{month:string;payments:Payment[]}>(),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const [budgetActions,setBudgetActions]=useState<Budget>(),[cloneSource,setCloneSource]=useState<Budget>();
- const [confirmClone,setConfirmClone]=useState(false);
  const [targetMonth,setTargetMonth]=useState('');
  const [categoryBlocked,setCategoryBlocked]=useState(false);
  const [deletingBudget,setDeletingBudget]=useState<Budget>();
  const [editExpense,setEditExpense]=useState<Budget['expenses'][number]>(),[actions,setActions]=useState<Budget['expenses'][number]>();
- const {selected,navigate,surface}=useDepositNavigation(Boolean(confirmClone||dialog||actions||deletingBudget||budgetActions||categoryBlocked),'haFinanceBudget');
+ const {selected,navigate,surface}=useDepositNavigation(Boolean(dialog||actions||deletingBudget||budgetActions||categoryBlocked),'haFinanceBudget');
  const budget=data.budgets?.find(b=>b.id===selected?.split('/')[0]);
  const month=budget?.month||today().slice(0,7);
  const loaded=schedule?.month===month;
  const payments=loaded?schedule.payments:[];
  const workersSignature=JSON.stringify(data.workers||[]);
  const calendarSignature=JSON.stringify(data.calendar_overrides||{});
- useEffect(()=>{setConfirmClone(false);setDialog(undefined);setActions(undefined);window.scrollTo(0,0)},[selected]);
+ useEffect(()=>{setBudgetActions(undefined);setDeletingBudget(undefined);setDialog(undefined);setActions(undefined);window.scrollTo(0,0)},[selected]);
  useEffect(()=>{let active=true;setError('');if(!hass)return;const [year,m]=month.split('-').map(Number);hass.callWS<Payment[]>({type:'ha_finance/budget_schedule',year,month:m}).then(p=>{if(active){setSchedule({month,payments:p})}}).catch(e=>{if(active)setError(String(e.message||e))});return ()=>{active=false}},[hass,month,workersSignature,calendarSignature]);
  const category=budget?.expenses.find(e=>e.id===selected?.split('/')[2]);
  const view=selected?.split('/')[1];
@@ -54,13 +53,13 @@ export function Budgets({data,hass,selectTab,openSidebar,loading=false}:{loading
    setError((e as {message?:string})?.message||String(e));
   }finally{setBusy(false)}
  }
- async function mutate(action:string,payload:object){setBusy(true);setError('');try{if(!hass)throw Error('Откройте панель в Home Assistant');await hass.callWS({type:'ha_finance/mutate',action,payload});setDialog(undefined)}catch(e){setError(e instanceof Error?e.message:String(e))}finally{setBusy(false)}}
+ async function mutate(action:string,payload:object){setBusy(true);setError('');try{if(!hass)throw Error('Откройте панель в Home Assistant');await hass.callWS({type:'ha_finance/mutate',action,payload});setDialog(undefined);if(action==='budget_delete'&&budget&&history.state?.haFinanceBudget?.id===budget.id)navigate(undefined)}catch(e){setError(e instanceof Error?e.message:String(e))}finally{setBusy(false)}}
  function submit(event:React.FormEvent<HTMLFormElement>){event.preventDefault();const form=new FormData(event.currentTarget);try{if(dialog==='clone'&&budget)void cloneMonth(budget);else if(dialog==='clone')void mutate('budget_clone',{budget_id:cloneSource!.id,month:form.get('month')});else if(dialog==='budget')void mutate('budget_create',{month:form.get('month')});else void mutate('budget_expense_save',{budget_id:budget!.id,expense_id:editExpense?.id,name:form.get('name'),amount:kopecks(String(form.get('amount'))),comment:form.get('comment'),month,payment_id:editExpense?.payment_id||(view!=='all'?group?.payments[0]?.id:groups.length===1?groups[0].payments[0].id:form.get('payment_id'))})}catch(e){setError(String(e))}}
  const renderExpense=(e:Budget['expenses'][number])=><div className="expense" key={e.id}><input type="checkbox" aria-label={`Переведено: ${e.name}`} title="Переведено" checked={Boolean(e.transferred)} disabled={busy} onChange={event=>void mutate('budget_expense_transferred',{budget_id:budget!.id,expense_id:e.id,transferred:event.target.checked})}/><div className="expense-name"><button className="expense-category-link" aria-label={`Открыть категорию ${e.name}`} onClick={()=>navigate(`${budget!.id}/${view}/${e.id}`)}>{e.name}<span aria-hidden="true"> ↗</span></button>{e.comment&&<span className="expense-comment">{e.comment}</span>}{view==='all'&&<span>{payments.find(p=>p.id===e.payment_id)?.date?new Date(payments.find(p=>p.id===e.payment_id)!.date+'T12:00:00').toLocaleDateString('ru-RU'):'Дата дохода недоступна'}</span>}</div><strong>−{money(e.amount)}</strong><button aria-label={`Действия с тратой ${e.name}`} onClick={()=>setActions(e)}><Pencil/></button></div>;
  if(category&&budget)return <BudgetCategory budgetId={budget.id} category={category} hass={hass} back={()=>navigate(undefined)} surface={surface} setBlocked={setCategoryBlocked}/>;
  return <section ref={surface} className="budget-page">
  {budget?<header className="toolbar deposit-toolbar"><button className="icon-button" aria-label={view?"Назад к доходам":"Все бюджеты"} onClick={()=>navigate(undefined)}>←</button><div className="toolbar-title"><h1>{title}</h1></div>{view?<span className="header-spacer"/>:
- <button className="icon-button" aria-label="Клонировать траты" aria-haspopup="dialog" disabled={busy} onClick={()=>{setError('');setConfirmClone(true)}}>
+ <button className="icon-button" aria-label="Действия с бюджетом" aria-haspopup="dialog" disabled={busy} onClick={()=>{setError('');setBudgetActions(budget)}}>
   <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
    {[5,12,19].map(y=><circle key={y} cx="12" cy={y} r="2"/>)}
   </svg>
@@ -82,14 +81,9 @@ export function Budgets({data,hass,selectTab,openSidebar,loading=false}:{loading
  {sources.length===0&&<p className="muted">Сначала укажите доход во вкладке «Заработная плата».</p>}
  </>}
  </>}
- {confirmClone&&budget&&<ActionSheet title="Вы хотите клонировать траты?"
-  description={budget.name+' · Отметки «Переведено» будут сброшены.'}
-  close={()=>setConfirmClone(false)} actions={[
-   {label:'Да',run:()=>{setTargetMonth('');setDialog('clone')}},
-   {label:'Нет',run:()=>setConfirmClone(false)},
-  ]}/>}
  {dialog==='clone'&&budget&&<Modal bottom title="Выберите месяц" close={()=>{if(!busy)setDialog(undefined)}}>
   <form onSubmit={submit}>
+   <p>В копии отметки «Переведено» будут сброшены.</p>
    <Field label="Месяц и год" name="month" type="month" min="2025-01" max="2100-12" required
     value={targetMonth} disabled={busy} onChange={e=>{setError('');setTargetMonth(e.target.value)}}/>
    {targetMonth===month?<p className="error" role="alert">Выберите другой месяц</p>:
@@ -99,7 +93,7 @@ export function Budgets({data,hass,selectTab,openSidebar,loading=false}:{loading
   </form>
  </Modal>}
  {budgetActions&&<ActionSheet title={budgetActions.name} close={()=>setBudgetActions(undefined)} actions={[
-  {label:'Клонировать',run:()=>{setCloneSource(budgetActions);setDialog('clone')}},
+  {label:'Клонировать',run:()=>{setTargetMonth('');setCloneSource(budgetActions);setDialog('clone')}},
   {label:'Удалить',danger:true,run:()=>setDeletingBudget(budgetActions)},
   {label:'Отмена',run:()=>setBudgetActions(undefined)},
  ]}/>}
